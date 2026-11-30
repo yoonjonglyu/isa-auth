@@ -1,5 +1,7 @@
 import { loadCDN } from 'isa-util';
 import type { AuthProvider } from '../authProvider';
+import { decodeToken } from '../../auths/jwt/jwtUtils';
+import { buildAuthorizeUrl, openOAuthPopup, waitForOAuthPopupMessage } from '../pkce';
 
 declare global {
   interface Window {
@@ -56,42 +58,94 @@ export class AppleAuthProvider implements AuthProvider {
 
   async init(): Promise<void> {
     if (typeof window === 'undefined') return;
-    await this.loadAppleSdk();
+    try {
+      await this.loadAppleSdk();
 
-    if (window.AppleID && window.AppleID.auth) {
-      window.AppleID.auth.init({
-        clientId: this.clientId,
-        scope: this.scope,
-        redirectURI: this.redirectURI,
-        state: this.state || Math.random().toString(36).substring(2, 15),
-        nonce: this.nonce,
-        usePopup: this.usePopup,
-      });
+      if (window.AppleID && window.AppleID.auth) {
+        window.AppleID.auth.init({
+          clientId: this.clientId,
+          scope: this.scope,
+          redirectURI: this.redirectURI,
+          state: this.state || Math.random().toString(36).substring(2, 15),
+          nonce: this.nonce,
+          usePopup: this.usePopup,
+        });
+      }
+    } catch (e) {
+      // SDK load failure fallback
     }
+  }
+
+  buildAuthUrl(): string {
+    const state = this.state || Math.random().toString(36).substring(2, 15);
+    return buildAuthorizeUrl({
+      authorizeUrl: 'https://appleid.apple.com/auth/authorize',
+      clientId: this.clientId,
+      redirectUri: this.redirectURI,
+      responseType: 'code id_token',
+      scope: this.scope,
+      state,
+      extraParams: {
+        response_mode: 'fragment',
+        ...(this.nonce ? { nonce: this.nonce } : {}),
+      },
+    });
   }
 
   async signIn(): Promise<void> {
     if (typeof window === 'undefined') return;
 
-    if (!window.AppleID || !window.AppleID.auth) {
-      console.error('[ISA-AUTH] Apple Sign-In SDK is not loaded');
-      return;
+    if (window.AppleID && window.AppleID.auth) {
+      try {
+        const response = await window.AppleID.auth.signIn();
+        if (response && response.authorization) {
+          this.idToken = response.authorization.id_token;
+          this.userInfo = response.user || null;
+
+          // Decode JWT if Apple omitted user info on subsequent logins
+          if (!this.userInfo && this.idToken) {
+            const decoded = decodeToken(this.idToken);
+            if (decoded?.payload) {
+              this.userInfo = decoded.payload;
+            }
+          }
+
+          if (this.onSuccess) {
+            this.onSuccess(response);
+          }
+        }
+        return;
+      } catch (error) {
+        console.error('[ISA-AUTH] Apple sign-in failed:', error);
+        if (this.onFail) {
+          this.onFail(error);
+        }
+        return;
+      }
     }
 
-    try {
-      const response = await window.AppleID.auth.signIn();
-      if (response && response.authorization) {
-        this.idToken = response.authorization.id_token;
-        this.userInfo = response.user || null;
-        if (this.onSuccess) {
-          this.onSuccess(response);
+    // Direct OAuth Fallback
+    const authUrl = this.buildAuthUrl();
+    if (this.usePopup) {
+      const popup = openOAuthPopup(authUrl, 'apple_login', 500, 650);
+      try {
+        const result = await waitForOAuthPopupMessage(popup);
+        if (result.id_token) {
+          this.idToken = result.id_token;
+          const decoded = decodeToken(result.id_token);
+          if (decoded?.payload) {
+            this.userInfo = decoded.payload;
+          }
         }
+        if (result.code && !this.idToken) {
+          this.idToken = result.code;
+        }
+        if (this.onSuccess) this.onSuccess(result);
+      } catch (err) {
+        if (this.onFail) this.onFail(err);
       }
-    } catch (error) {
-      console.error('[ISA-AUTH] Apple sign-in failed:', error);
-      if (this.onFail) {
-        this.onFail(error);
-      }
+    } else {
+      window.location.href = authUrl;
     }
   }
 
@@ -106,6 +160,15 @@ export class AppleAuthProvider implements AuthProvider {
 
   async getUserInfo(): Promise<any> {
     return this.userInfo;
+  }
+
+  setToken(token: string) {
+    this.idToken = token;
+  }
+
+  setUser(user: any) {
+    this.userInfo = user;
+    if (this.onSuccess) this.onSuccess(user);
   }
 }
 

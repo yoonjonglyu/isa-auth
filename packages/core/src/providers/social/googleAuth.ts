@@ -1,5 +1,7 @@
 import { loadCDN } from 'isa-util';
 import type { AuthProvider } from '../authProvider';
+import { decodeToken } from '../../auths/jwt/jwtUtils';
+import { buildAuthorizeUrl, openOAuthPopup, waitForOAuthPopupMessage } from '../pkce';
 
 declare global {
   interface Window {
@@ -7,23 +9,49 @@ declare global {
   }
 }
 
+export interface GoogleAuthOptions {
+  clientId: string;
+  callback?: (token: string) => string | Promise<string>;
+  scope?: string;
+  autoPrompt?: boolean;
+  redirectUri?: string;
+  isPopup?: boolean;
+  onSuccess?: (userOrToken: any) => void;
+  onFail?: (error: any) => void;
+}
+
 export class GoogleAuthProvider implements AuthProvider {
   private clientId: string;
-  private callback: (token: string) => string | Promise<string>;
+  private callback?: (token: string) => string | Promise<string>;
+  private scope: string;
+  private autoPrompt: boolean;
+  private redirectUri?: string;
+  private isPopup: boolean;
+  private onSuccess?: (userOrToken: any) => void;
+  private onFail?: (error: any) => void;
+  private idToken: string | null = null;
+  private accessToken: string | null = null;
+  private userInfo: any = null;
+  private tokenClient: any = null;
 
-  constructor({
-    clientId,
-    callback,
-  }: {
-    clientId: string;
-    callback: (token: string) => string | Promise<string>;
-  }) {
-    this.clientId = clientId;
-    this.callback = callback;
+  constructor(
+    options:
+      | GoogleAuthOptions
+      | { clientId: string; callback?: (token: string) => string | Promise<string> }
+  ) {
+    this.clientId = options.clientId;
+    this.callback = options.callback;
+    const opts = options as GoogleAuthOptions;
+    this.scope = opts.scope || 'openid email profile';
+    this.autoPrompt = opts.autoPrompt ?? false;
+    this.redirectUri = opts.redirectUri;
+    this.isPopup = opts.isPopup ?? true;
+    this.onSuccess = opts.onSuccess;
+    this.onFail = opts.onFail;
   }
 
   async loadGoogleSdk(): Promise<void> {
-    if (typeof window !== 'undefined' && window.google && window.google.accounts?.id) {
+    if (typeof window !== 'undefined' && window.google && window.google.accounts) {
       return;
     }
     await loadCDN('google-gsi', 'https://accounts.google.com/gsi/client', {
@@ -32,27 +60,140 @@ export class GoogleAuthProvider implements AuthProvider {
     });
   }
 
-  async init() {
+  async init(): Promise<void> {
+    if (typeof window === 'undefined') return;
     await this.loadGoogleSdk();
-    if (typeof window !== 'undefined' && window.google) {
+
+    if (window.google?.accounts?.id) {
       window.google.accounts.id.initialize({
         client_id: this.clientId,
         callback: (response: any) => {
-          this.callback(response.credential);
+          if (response?.credential) {
+            this.handleCredentialResponse(response.credential);
+          }
         },
       });
+
+      if (this.autoPrompt) {
+        window.google.accounts.id.prompt();
+      }
+    }
+
+    if (window.google?.accounts?.oauth2) {
+      try {
+        this.tokenClient = window.google.accounts.oauth2.initTokenClient({
+          client_id: this.clientId,
+          scope: this.scope,
+          callback: async (tokenResponse: any) => {
+            if (tokenResponse.error) {
+              if (this.onFail) this.onFail(tokenResponse);
+              return;
+            }
+            this.accessToken = tokenResponse.access_token;
+            try {
+              const res = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+                headers: { Authorization: `Bearer ${tokenResponse.access_token}` },
+              });
+              if (res.ok) {
+                this.userInfo = await res.json();
+              }
+            } catch (e) {
+              // ignore
+            }
+            if (this.callback) await this.callback(tokenResponse.access_token);
+            if (this.onSuccess) this.onSuccess(this.userInfo || tokenResponse);
+          },
+        });
+      } catch (err) {
+        // ignore
+      }
     }
   }
 
-  signIn() {
-    if (typeof window !== 'undefined' && window.google) {
+  handleCredentialResponse(credential: string) {
+    this.idToken = credential;
+    const decoded = decodeToken(credential);
+    if (decoded?.payload) {
+      this.userInfo = decoded.payload;
+    }
+    if (this.callback) {
+      this.callback(credential);
+    }
+    if (this.onSuccess) {
+      this.onSuccess(this.userInfo || { id_token: credential });
+    }
+  }
+
+  promptOneTap(): void {
+    if (typeof window !== 'undefined' && window.google?.accounts?.id) {
       window.google.accounts.id.prompt();
-    } else {
-      console.error('Google SDK is not loaded');
     }
   }
 
-  signOut() {
+  renderGoogleButton(parent: HTMLElement, options?: any): void {
+    if (typeof window !== 'undefined' && window.google?.accounts?.id) {
+      window.google.accounts.id.renderButton(
+        parent,
+        options || { theme: 'outline', size: 'large' }
+      );
+    }
+  }
+
+  async signIn(): Promise<void> {
+    if (typeof window === 'undefined') return;
+
+    // 1. If Google OAuth2 tokenClient is available, use it for user-initiated popup
+    if (this.tokenClient && typeof this.tokenClient.requestAccessToken === 'function') {
+      return new Promise<void>((resolve) => {
+        const origCallback = this.tokenClient.callback;
+        this.tokenClient.callback = async (tokenResponse: any) => {
+          if (origCallback) await origCallback(tokenResponse);
+          resolve();
+        };
+        this.tokenClient.requestAccessToken({ prompt: 'consent' });
+      });
+    }
+
+    // 2. Try ID prompt if token client not available
+    if (window.google?.accounts?.id) {
+      window.google.accounts.id.prompt();
+      return;
+    }
+
+    // 3. Fallback to standard Google OAuth 2.0 URL
+    const authUrl = buildAuthorizeUrl({
+      authorizeUrl: 'https://accounts.google.com/o/oauth2/v2/auth',
+      clientId: this.clientId,
+      redirectUri: this.redirectUri || window.location.origin,
+      responseType: 'token id_token',
+      scope: this.scope,
+      extraParams: {
+        nonce: Math.random().toString(36).substring(2, 15),
+      },
+    });
+
+    if (this.isPopup) {
+      const popup = openOAuthPopup(authUrl, 'google_login');
+      try {
+        const callbackResult = await waitForOAuthPopupMessage(popup);
+        if (callbackResult.access_token) {
+          this.accessToken = callbackResult.access_token;
+        }
+        if (callbackResult.id_token) {
+          this.handleCredentialResponse(callbackResult.id_token);
+        }
+      } catch (err) {
+        if (this.onFail) this.onFail(err);
+      }
+    } else {
+      window.location.href = authUrl;
+    }
+  }
+
+  signOut(): void {
+    this.accessToken = null;
+    this.idToken = null;
+    this.userInfo = null;
     if (typeof window !== 'undefined' && window.google?.accounts) {
       try {
         if (typeof window.google.accounts.id?.disableAutoSelect === 'function') {
@@ -62,8 +203,8 @@ export class GoogleAuthProvider implements AuthProvider {
         // ignore
       }
       try {
-        if (typeof window.google.accounts.oauth2?.revokeAccessToken === 'function') {
-          window.google.accounts.oauth2.revokeAccessToken();
+        if (typeof window.google.accounts.oauth2?.revoke === 'function' && this.accessToken) {
+          window.google.accounts.oauth2.revoke(this.accessToken, () => {});
         }
       } catch (e) {
         // ignore
@@ -71,24 +212,12 @@ export class GoogleAuthProvider implements AuthProvider {
     }
   }
 
-  async getAccessToken() {
-    if (typeof window !== 'undefined' && window.google?.accounts?.oauth2) {
-      if (typeof window.google.accounts.oauth2.getAccessToken === 'function') {
-        const token = await window.google.accounts.oauth2.getAccessToken();
-        return token;
-      }
-    }
-    return null;
+  async getAccessToken(): Promise<string | null> {
+    return this.accessToken || this.idToken || null;
   }
 
-  async getUserInfo() {
-    if (typeof window !== 'undefined' && window.google?.accounts?.id) {
-      if (typeof window.google.accounts.id.getUserInfo === 'function') {
-        const user = await window.google.accounts.id.getUserInfo();
-        return user;
-      }
-    }
-    return null;
+  async getUserInfo(): Promise<any> {
+    return this.userInfo || null;
   }
 }
 

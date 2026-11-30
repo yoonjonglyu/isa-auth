@@ -1,6 +1,10 @@
 import { loadCDN } from 'isa-util';
 import type { AuthProvider } from '../authProvider';
-import { buildAuthorizeUrl } from '../pkce';
+import {
+  buildAuthorizeUrl,
+  openOAuthPopup,
+  waitForOAuthPopupMessage,
+} from '../pkce';
 
 declare global {
   interface Window {
@@ -52,64 +56,131 @@ export class MetaAuthProvider implements AuthProvider {
 
   async init(): Promise<void> {
     if (typeof window === 'undefined') return;
-    await this.loadFacebookSdk();
+    try {
+      await this.loadFacebookSdk();
 
-    if (window.FB) {
-      window.FB.init({
-        appId: this.appId,
-        cookie: true,
-        xfbml: true,
-        version: this.version,
-      });
+      if (window.FB) {
+        window.FB.init({
+          appId: this.appId,
+          cookie: true,
+          xfbml: true,
+          version: this.version,
+        });
+      }
+    } catch (e) {
+      // Direct OAuth fallback
     }
   }
 
-  signIn(): void {
+  buildAuthUrl(): string {
+    const state = Math.random().toString(36).substring(2, 15);
+    return buildAuthorizeUrl({
+      authorizeUrl: `https://www.facebook.com/${this.version}/dialog/oauth`,
+      clientId: this.appId,
+      redirectUri: this.redirectUri || (typeof window !== 'undefined' ? window.location.origin : ''),
+      responseType: 'token',
+      scope: this.scope,
+      state,
+    });
+  }
+
+  async signIn(): Promise<void> {
     if (typeof window === 'undefined') return;
 
-    if (window.FB && this.isPopup) {
-      window.FB.login(
-        (response: any) => {
-          if (response.authResponse) {
-            this.accessToken = response.authResponse.accessToken;
-            if (this.onSuccess) this.onSuccess(response.authResponse);
-          } else {
-            const err = new Error('Facebook login cancelled or not authorized');
-            if (this.onFail) this.onFail(err);
-          }
-        },
-        { scope: this.scope }
-      );
-    } else {
-      // Fallback to OAuth 2.0 Web Dialog
-      const redirectUri =
-        this.redirectUri || (typeof window !== 'undefined' ? window.location.origin : '');
-      const authUrl = buildAuthorizeUrl({
-        authorizeUrl: `https://www.facebook.com/${this.version}/dialog/oauth`,
-        clientId: this.appId,
-        redirectUri,
-        scope: this.scope,
-        responseType: 'token',
+    if (window.FB && typeof window.FB.login === 'function' && !this.redirectUri) {
+      return new Promise<void>((resolve, reject) => {
+        window.FB.login(
+          (response: any) => {
+            if (response.authResponse) {
+              this.accessToken = response.authResponse.accessToken;
+              this.fetchUserInfo()
+                .then((user) => {
+                  if (this.onSuccess) this.onSuccess(user || response);
+                  resolve();
+                })
+                .catch(() => {
+                  if (this.onSuccess) this.onSuccess(response);
+                  resolve();
+                });
+            } else {
+              const err = new Error('Meta login cancelled or failed');
+              if (this.onFail) this.onFail(err);
+              reject(err);
+            }
+          },
+          { scope: this.scope }
+        );
       });
+    }
 
-      if (this.isPopup) {
-        window.open(authUrl, 'facebook_login', 'width=600,height=700');
-      } else {
+    // Direct OAuth Fallback
+    const authUrl = this.buildAuthUrl();
+    if (this.isPopup) {
+      const popup = openOAuthPopup(authUrl, 'meta_oauth_login', 600, 700);
+      if (!popup) {
         window.location.href = authUrl;
+        return;
       }
+
+      try {
+        const result = await waitForOAuthPopupMessage(popup);
+        if (result.access_token || result.token) {
+          this.accessToken = result.access_token || result.token || null;
+        } else if (result.code) {
+          this.accessToken = result.code;
+        }
+        if (this.onSuccess) this.onSuccess(result);
+      } catch (err) {
+        if (this.onFail) this.onFail(err);
+      }
+    } else {
+      window.location.href = authUrl;
     }
   }
 
   signOut(): void {
-    if (typeof window !== 'undefined' && window.FB) {
-      window.FB.logout(() => {
-        this.accessToken = null;
-        this.userInfo = null;
-      });
-    } else {
-      this.accessToken = null;
-      this.userInfo = null;
+    this.accessToken = null;
+    this.userInfo = null;
+    if (typeof window !== 'undefined' && window.FB && typeof window.FB.logout === 'function') {
+      try {
+        window.FB.logout(() => {});
+      } catch (e) {
+        // ignore
+      }
     }
+  }
+
+  async fetchUserInfo(): Promise<any> {
+    if (typeof window === 'undefined') return null;
+
+    if (window.FB && typeof window.FB.api === 'function') {
+      return new Promise((resolve, reject) => {
+        window.FB.api(
+          '/me',
+          { fields: 'id,name,email,picture' },
+          (response: any) => {
+            if (!response || response.error) {
+              reject(response?.error || new Error('Failed to fetch FB user'));
+            } else {
+              this.userInfo = response;
+              resolve(response);
+            }
+          }
+        );
+      });
+    }
+
+    if (this.accessToken) {
+      const res = await fetch(
+        `https://graph.facebook.com/${this.version}/me?fields=id,name,email,picture&access_token=${this.accessToken}`
+      );
+      if (res.ok) {
+        this.userInfo = await res.json();
+        return this.userInfo;
+      }
+    }
+
+    return null;
   }
 
   async getAccessToken(): Promise<string | null> {
@@ -117,16 +188,12 @@ export class MetaAuthProvider implements AuthProvider {
   }
 
   async getUserInfo(): Promise<any> {
-    if (typeof window === 'undefined' || !window.FB || !this.accessToken) {
-      return this.userInfo;
+    if (this.userInfo) return this.userInfo;
+    try {
+      return await this.fetchUserInfo();
+    } catch (e) {
+      return null;
     }
-
-    return new Promise((resolve) => {
-      window.FB.api('/me', { fields: 'id,name,email,picture' }, (res: any) => {
-        this.userInfo = res;
-        resolve(res);
-      });
-    });
   }
 
   setToken(token: string) {
@@ -139,7 +206,5 @@ export class MetaAuthProvider implements AuthProvider {
   }
 }
 
-// Facebook alias export
-export const FacebookAuthProvider = MetaAuthProvider;
-export type FacebookAuthOptions = MetaAuthOptions;
+export { MetaAuthProvider as FacebookAuthProvider };
 export default MetaAuthProvider;

@@ -362,6 +362,57 @@ export const POST = createNextRouteHandler(authServer);
 
 ---
 
+### 7. OAuth Callback & Popup Bridge (`IsaAuth.handleCallback`)
+
+Handle redirect and popup callbacks in your `/callback` route with a single line:
+
+```typescript
+import { IsaAuth } from 'isa-auth';
+
+// In your /callback page (e.g., /pages/callback.tsx or /app/callback/page.tsx)
+// Parses ?code=... or #access_token=..., notifies opener window via postMessage, and closes popup.
+const result = IsaAuth.handleCallback();
+console.log('Received auth callback:', result);
+```
+
+### 8. Modern React Hook: `useIsaAuth`
+
+```tsx
+import React from 'react';
+import { IsaAuth, useIsaAuth, createReactAuthButton } from 'isa-auth';
+
+const auth = new IsaAuth({
+  providers: {
+    google: { clientId: 'GOOGLE_CLIENT_ID' },
+    github: { clientId: 'GITHUB_CLIENT_ID' },
+  },
+});
+
+const IsaAuthButton = createReactAuthButton(auth, React);
+
+export function UserProfile() {
+  const { isAuthenticated, user, token, signIn, signOut } = useIsaAuth(auth, React);
+
+  if (!isAuthenticated) {
+    return (
+      <div>
+        <IsaAuthButton provider="google" />
+        <IsaAuthButton provider="github" />
+      </div>
+    );
+  }
+
+  return (
+    <div>
+      <h3>Welcome, {user?.name || user?.email}</h3>
+      <button onClick={() => signOut()}>Sign Out</button>
+    </div>
+  );
+}
+```
+
+---
+
 ## 🤖 AI Agent MCP: `isa-auth-mcp`
 
 Official **Model Context Protocol (MCP)** server enabling AI coding assistants (Claude Desktop, Cursor, Antigravity) to evaluate permissions, inspect JWTs, and verify signatures via Stdio.
@@ -394,7 +445,7 @@ Run the local playground or execute the complete test framework:
 # 1. Build entire monorepo
 yarn build
 
-# 2. Run test framework (33 unit & integration tests)
+# 2. Run test framework (39 unit & integration tests)
 yarn test
 
 # 3. Launch interactive playground

@@ -710,6 +710,92 @@ async function asyncTest(name, fn) {
     assert.strictEqual(singleAuth.getProviderInstance('google') !== undefined, true);
   });
 
+  // Test Group 16: Modernized OAuth Callback & Provider Verification
+  test('OAuth Callback - Query and Hash parsing with parseOAuthCallback', () => {
+    const { parseOAuthCallback, handleOAuthCallback } = isaAuthPkg;
+
+    // Standard Query parameter callback
+    const queryResult = parseOAuthCallback('https://app.com/callback?code=test-code-123&state=xyz');
+    assert.strictEqual(queryResult.code, 'test-code-123');
+    assert.strictEqual(queryResult.state, 'xyz');
+
+    // Hash fragment callback (implicit / token grant)
+    const hashResult = parseOAuthCallback('https://app.com/callback#access_token=token-abc&token_type=Bearer&expires_in=3600');
+    assert.strictEqual(hashResult.access_token, 'token-abc');
+    assert.strictEqual(hashResult.token, 'token-abc');
+    assert.strictEqual(hashResult.token_type, 'Bearer');
+
+    // Combined query and hash callback
+    const combinedResult = parseOAuthCallback('https://app.com/callback?state=my-state#id_token=jwt.id.token');
+    assert.strictEqual(combinedResult.state, 'my-state');
+    assert.strictEqual(combinedResult.id_token, 'jwt.id.token');
+
+    // IsaAuth.handleCallback static and instance method
+    const handled = IsaAuth.handleCallback({ urlOrSearch: '?code=auth-code-789' });
+    assert.strictEqual(handled.code, 'auth-code-789');
+  });
+
+  test('Provider - Modernized Naver OAuth 2.0 URL generation (Zero-DOM dependency)', () => {
+    const { NaverAuthProvider } = isaAuthPkg;
+    const naver = new NaverAuthProvider({
+      clientId: 'naver-client-id',
+      callbackUrl: 'http://localhost:3000/callback/naver',
+      state: 'fixed-naver-state',
+      responseType: 'code',
+    });
+
+    const url = naver.buildAuthUrl();
+    assert.strictEqual(url.includes('nid.naver.com/oauth2.0/authorize'), true);
+    assert.strictEqual(url.includes('client_id=naver-client-id'), true);
+    assert.strictEqual(url.includes('response_type=code'), true);
+    assert.strictEqual(url.includes('state=fixed-naver-state'), true);
+  });
+
+  test('Provider - Modernized Kakao OAuth 2.0 URL generation', () => {
+    const { KakaoAuthProvider } = isaAuthPkg;
+    const kakao = new KakaoAuthProvider({
+      javascriptKey: 'kakao-js-key',
+      redirectUri: 'http://localhost:3000/callback/kakao',
+      state: 'fixed-kakao-state',
+      scope: 'profile_nickname account_email',
+    });
+
+    const url = kakao.buildAuthUrl();
+    assert.strictEqual(url.includes('kauth.kakao.com/oauth/authorize'), true);
+    assert.strictEqual(url.includes('client_id=kakao-js-key'), true);
+    assert.strictEqual(url.includes('state=fixed-kakao-state'), true);
+  });
+
+  test('Provider - Google JWT Credential decoding to user info', async () => {
+    const { GoogleAuthProvider } = isaAuthPkg;
+    const google = new GoogleAuthProvider({
+      clientId: 'google-client-id',
+    });
+
+    // Simulated Google ID token (Header: alg HS256, Payload: { sub, email, name, picture })
+    const payload = {
+      sub: 'google-user-12345',
+      email: 'user@google.com',
+      name: 'Google User',
+      picture: 'https://lh3.googleusercontent.com/photo.jpg',
+    };
+    const b64Payload = Buffer.from(JSON.stringify(payload)).toString('base64url');
+    const mockIdToken = `eyJhbGciOiJIUzI1NiJ9.${b64Payload}.mock_sig`;
+
+    google.handleCredentialResponse(mockIdToken);
+    assert.strictEqual(await google.getAccessToken(), mockIdToken);
+    const userInfo = await google.getUserInfo();
+    assert.strictEqual(userInfo.sub, 'google-user-12345');
+    assert.strictEqual(userInfo.email, 'user@google.com');
+    assert.strictEqual(userInfo.name, 'Google User');
+  });
+
+  test('React - createReactAuthButton and useIsaAuth exports', () => {
+    const { createReactAuthButton, useIsaAuth } = isaAuthPkg;
+    assert.strictEqual(typeof createReactAuthButton, 'function');
+    assert.strictEqual(typeof useIsaAuth, 'function');
+  });
+
   console.log(`\nAll ${passedTests} tests passed successfully!`);
 })();
 

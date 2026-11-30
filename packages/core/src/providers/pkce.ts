@@ -95,29 +95,181 @@ export function buildAuthorizeUrl(options: BuildAuthorizeUrlOptions): string {
   return url.toString();
 }
 
-/**
- * Parses query params from OAuth redirect callback URL
- */
-export function parseOAuthCallback(urlOrSearch?: string): {
+export interface OAuthCallbackResult {
   code?: string;
   state?: string;
   error?: string;
   error_description?: string;
   token?: string;
-} {
-  let search = '';
+  access_token?: string;
+  id_token?: string;
+  token_type?: string;
+  expires_in?: string;
+  [key: string]: string | undefined;
+}
+
+/**
+ * Parses query and hash params from OAuth redirect callback URL or browser location
+ */
+export function parseOAuthCallback(urlOrSearch?: string): OAuthCallbackResult {
+  const result: OAuthCallbackResult = {};
+
+  const parseString = (str: string) => {
+    if (!str) return;
+    const cleaned = str.replace(/^[?#&]+/, '');
+    const params = new URLSearchParams(cleaned);
+    params.forEach((val, key) => {
+      result[key] = val;
+    });
+  };
+
   if (urlOrSearch) {
-    search = urlOrSearch.includes('?') ? urlOrSearch.split('?')[1] : urlOrSearch;
+    if (urlOrSearch.includes('?')) {
+      const parts = urlOrSearch.split('?');
+      const queryAndHash = parts[1] || '';
+      if (queryAndHash.includes('#')) {
+        const [query, hash] = queryAndHash.split('#');
+        parseString(query);
+        parseString(hash);
+      } else {
+        parseString(queryAndHash);
+      }
+    } else if (urlOrSearch.includes('#')) {
+      parseString(urlOrSearch.split('#')[1]);
+    } else {
+      parseString(urlOrSearch);
+    }
   } else if (typeof window !== 'undefined') {
-    search = window.location.search.slice(1);
+    if (window.location.search) {
+      parseString(window.location.search);
+    }
+    if (window.location.hash) {
+      parseString(window.location.hash);
+    }
   }
 
-  const params = new URLSearchParams(search);
-  const result: Record<string, string> = {};
-
-  params.forEach((val, key) => {
-    result[key] = val;
-  });
+  if (result.access_token && !result.token) {
+    result.token = result.access_token;
+  }
 
   return result;
+}
+
+export interface HandleOAuthCallbackOptions {
+  targetOrigin?: string;
+  closePopup?: boolean;
+  storageKey?: string;
+  urlOrSearch?: string;
+}
+
+/**
+ * Handles the OAuth redirect or popup callback.
+ * If running inside a popup (window.opener exists), communicates the payload back to the opener via postMessage.
+ * Automatically parses both query string and hash fragment.
+ */
+export function handleOAuthCallback(options?: HandleOAuthCallbackOptions): OAuthCallbackResult {
+  const result = parseOAuthCallback(options?.urlOrSearch);
+
+  if (typeof window !== 'undefined') {
+    if (options?.storageKey && window.sessionStorage) {
+      try {
+        window.sessionStorage.setItem(options.storageKey, JSON.stringify(result));
+      } catch (e) {
+        // ignore
+      }
+    }
+
+    if (window.opener && typeof window.opener.postMessage === 'function') {
+      const targetOrigin = options?.targetOrigin || '*';
+      window.opener.postMessage(
+        {
+          type: 'ISA_AUTH_OAUTH_CALLBACK',
+          payload: result,
+        },
+        targetOrigin
+      );
+
+      if (options?.closePopup !== false) {
+        window.close();
+      }
+    }
+  }
+
+  return result;
+}
+
+/**
+ * Opens a centered popup window for OAuth authorization.
+ */
+export function openOAuthPopup(
+  url: string,
+  title = 'isa_auth_oauth_login',
+  width = 500,
+  height = 650
+): Window | null {
+  if (typeof window === 'undefined') return null;
+
+  const left = window.screenX + Math.max(0, (window.outerWidth - width) / 2);
+  const top = window.screenY + Math.max(0, (window.outerHeight - height) / 2);
+
+  const popup = window.open(
+    url,
+    title,
+    `width=${width},height=${height},left=${left},top=${top},status=no,resizable=yes,scrollbars=yes`
+  );
+
+  return popup;
+}
+
+/**
+ * Waits for a message from an OAuth popup window or detects if it was closed.
+ */
+export function waitForOAuthPopupMessage(
+  popup: Window | null,
+  timeoutMs = 120000
+): Promise<OAuthCallbackResult> {
+  return new Promise((resolve, reject) => {
+    if (typeof window === 'undefined') {
+      return reject(new Error('Window is undefined'));
+    }
+
+    if (!popup) {
+      return reject(new Error('Popup blocked or failed to open'));
+    }
+
+    let timer: any = null;
+    let checkClosedInterval: any = null;
+
+    const cleanup = () => {
+      if (timer) clearTimeout(timer);
+      if (checkClosedInterval) clearInterval(checkClosedInterval);
+      window.removeEventListener('message', handleMessage);
+    };
+
+    const handleMessage = (event: MessageEvent) => {
+      if (event.data && event.data.type === 'ISA_AUTH_OAUTH_CALLBACK') {
+        cleanup();
+        const payload: OAuthCallbackResult = event.data.payload || {};
+        if (payload.error) {
+          reject(new Error(payload.error_description || payload.error));
+        } else {
+          resolve(payload);
+        }
+      }
+    };
+
+    window.addEventListener('message', handleMessage);
+
+    checkClosedInterval = setInterval(() => {
+      if (popup.closed) {
+        cleanup();
+        reject(new Error('Popup was closed by user before completing authentication'));
+      }
+    }, 500);
+
+    timer = setTimeout(() => {
+      cleanup();
+      reject(new Error(`OAuth authentication timed out after ${timeoutMs}ms`));
+    }, timeoutMs);
+  });
 }

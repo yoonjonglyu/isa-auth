@@ -41,6 +41,11 @@ import AuthCore, {
   generateCodeChallenge,
   buildAuthorizeUrl,
   parseOAuthCallback,
+  handleOAuthCallback,
+  openOAuthPopup,
+  waitForOAuthPopupMessage,
+  OAuthCallbackResult,
+  HandleOAuthCallbackOptions,
   configureStorage,
   getStorageAdapter,
   getAuthState,
@@ -349,6 +354,18 @@ export class IsaAuth {
     this.authProvider.signOut();
   }
 
+  /**
+   * Handles incoming OAuth redirect or popup callbacks.
+   * If running inside an authentication popup, communicates payload back to opener and closes popup.
+   */
+  static handleCallback(options?: HandleOAuthCallbackOptions): OAuthCallbackResult {
+    return handleOAuthCallback(options);
+  }
+
+  handleCallback(options?: HandleOAuthCallbackOptions): OAuthCallbackResult {
+    return handleOAuthCallback(options);
+  }
+
   async refresh(refreshFn: () => Promise<string>) {
     return await this.authProvider.refresh(refreshFn);
   }
@@ -580,6 +597,10 @@ export class IsaAuth {
   subscribe(callback: (isAuthenticated: boolean) => void) {
     return this.authProvider.watchAuthState(callback);
   }
+
+  watchAuthState(callback: (isAuthenticated: boolean) => void) {
+    return this.subscribe(callback);
+  }
 }
 
 export default IsaAuth;
@@ -633,6 +654,9 @@ export {
   generateCodeChallenge,
   buildAuthorizeUrl,
   parseOAuthCallback,
+  handleOAuthCallback,
+  openOAuthPopup,
+  waitForOAuthPopupMessage,
   // Store & Storage Adapters
   configureStorage,
   getStorageAdapter,
@@ -652,11 +676,13 @@ export {
   renderers,
 };
 
-export { createReactAuthButton } from './render/react';
+export { createReactAuthButton, useIsaAuth } from './render/react';
 export type { IsaAuthButtonProps } from './render/react';
 export type { IsaAuthButtonAttributes } from './render';
 
 export type {
+  OAuthCallbackResult,
+  HandleOAuthCallbackOptions,
   ProviderCategory,
   AuthGuardOptions,
   AuthContext,

@@ -1,5 +1,11 @@
 import type { AuthProvider } from '../authProvider';
-import { buildAuthorizeUrl, generateCodeVerifier, generateCodeChallenge } from '../pkce';
+import {
+  buildAuthorizeUrl,
+  generateCodeVerifier,
+  generateCodeChallenge,
+  openOAuthPopup,
+  waitForOAuthPopupMessage,
+} from '../pkce';
 
 export interface DiscordAuthOptions {
   clientId: string;
@@ -81,17 +87,22 @@ export class DiscordAuthProvider implements AuthProvider {
       const authUrl = await this.buildLoginUrl();
 
       if (this.isPopup) {
-        const width = 580;
-        const height = 750;
-        const left = window.screenX + (window.outerWidth - width) / 2;
-        const top = window.screenY + (window.outerHeight - height) / 2;
-        const popup = window.open(
-          authUrl,
-          'discord_oauth_login',
-          `width=${width},height=${height},left=${left},top=${top},scrollbars=yes`
-        );
+        const popup = openOAuthPopup(authUrl, 'discord_oauth_login', 500, 750);
         if (!popup) {
           window.location.href = authUrl;
+          return;
+        }
+
+        try {
+          const result = await waitForOAuthPopupMessage(popup);
+          if (result.access_token || result.token) {
+            this.accessToken = result.access_token || result.token || null;
+          } else if (result.code) {
+            this.accessToken = result.code;
+          }
+          if (this.onSuccess) this.onSuccess(result);
+        } catch (err) {
+          if (this.onFail) this.onFail(err);
         }
       } else {
         window.location.href = authUrl;

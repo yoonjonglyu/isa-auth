@@ -1,5 +1,11 @@
 import type { AuthProvider } from '../authProvider';
-import { buildAuthorizeUrl, generateCodeVerifier, generateCodeChallenge } from '../pkce';
+import {
+  buildAuthorizeUrl,
+  generateCodeVerifier,
+  generateCodeChallenge,
+  openOAuthPopup,
+  waitForOAuthPopupMessage,
+} from '../pkce';
 
 export interface GithubAuthOptions {
   clientId: string;
@@ -74,17 +80,22 @@ export class GithubAuthProvider implements AuthProvider {
       const authUrl = await this.buildLoginUrl();
 
       if (this.isPopup) {
-        const width = 600;
-        const height = 700;
-        const left = window.screenX + (window.outerWidth - width) / 2;
-        const top = window.screenY + (window.outerHeight - height) / 2;
-        const popup = window.open(
-          authUrl,
-          'github_oauth_login',
-          `width=${width},height=${height},left=${left},top=${top},scrollbars=yes`
-        );
+        const popup = openOAuthPopup(authUrl, 'github_oauth_login', 600, 700);
         if (!popup) {
           window.location.href = authUrl;
+          return;
+        }
+
+        try {
+          const result = await waitForOAuthPopupMessage(popup);
+          if (result.access_token || result.token) {
+            this.accessToken = result.access_token || result.token || null;
+          } else if (result.code) {
+            this.accessToken = result.code;
+          }
+          if (this.onSuccess) this.onSuccess(result);
+        } catch (err) {
+          if (this.onFail) this.onFail(err);
         }
       } else {
         window.location.href = authUrl;
