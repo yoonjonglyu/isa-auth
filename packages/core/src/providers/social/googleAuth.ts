@@ -1,7 +1,12 @@
 import { loadCDN } from 'isa-util';
 import type { AuthProvider } from '../authProvider';
 import { decodeToken } from '../../auths/jwt/jwtUtils';
-import { buildAuthorizeUrl, openOAuthPopup, waitForOAuthPopupMessage } from '../pkce';
+import {
+  buildAuthorizeUrl,
+  generateRandomState,
+  openOAuthPopup,
+  waitForOAuthPopupMessage,
+} from '../pkce';
 
 declare global {
   interface Window {
@@ -33,6 +38,7 @@ export class GoogleAuthProvider implements AuthProvider {
   private accessToken: string | null = null;
   private userInfo: any = null;
   private tokenClient: any = null;
+  private pendingSignIn: { resolve: () => void; reject: (err: any) => void } | null = null;
 
   constructor(
     options:
@@ -62,7 +68,12 @@ export class GoogleAuthProvider implements AuthProvider {
 
   async init(): Promise<void> {
     if (typeof window === 'undefined') return;
-    await this.loadGoogleSdk();
+    try {
+      await this.loadGoogleSdk();
+    } catch {
+      // Allow fallback to direct OAuth URL without SDK
+      return;
+    }
 
     if (window.google?.accounts?.id) {
       window.google.accounts.id.initialize({
@@ -85,8 +96,12 @@ export class GoogleAuthProvider implements AuthProvider {
           client_id: this.clientId,
           scope: this.scope,
           callback: async (tokenResponse: any) => {
-            if (tokenResponse.error) {
+            const pending = this.pendingSignIn;
+            this.pendingSignIn = null;
+
+            if (tokenResponse?.error) {
               if (this.onFail) this.onFail(tokenResponse);
+              if (pending) pending.reject(tokenResponse);
               return;
             }
             this.accessToken = tokenResponse.access_token;
@@ -102,6 +117,13 @@ export class GoogleAuthProvider implements AuthProvider {
             }
             if (this.callback) await this.callback(tokenResponse.access_token);
             if (this.onSuccess) this.onSuccess(this.userInfo || tokenResponse);
+            if (pending) pending.resolve();
+          },
+          error_callback: (err: any) => {
+            const pending = this.pendingSignIn;
+            this.pendingSignIn = null;
+            if (this.onFail) this.onFail(err);
+            if (pending) pending.reject(err);
           },
         });
       } catch (err) {
@@ -144,12 +166,8 @@ export class GoogleAuthProvider implements AuthProvider {
 
     // 1. If Google OAuth2 tokenClient is available, use it for user-initiated popup
     if (this.tokenClient && typeof this.tokenClient.requestAccessToken === 'function') {
-      return new Promise<void>((resolve) => {
-        const origCallback = this.tokenClient.callback;
-        this.tokenClient.callback = async (tokenResponse: any) => {
-          if (origCallback) await origCallback(tokenResponse);
-          resolve();
-        };
+      return new Promise<void>((resolve, reject) => {
+        this.pendingSignIn = { resolve, reject };
         this.tokenClient.requestAccessToken({ prompt: 'consent' });
       });
     }
@@ -161,21 +179,27 @@ export class GoogleAuthProvider implements AuthProvider {
     }
 
     // 3. Fallback to standard Google OAuth 2.0 URL
+    const state = generateRandomState();
     const authUrl = buildAuthorizeUrl({
       authorizeUrl: 'https://accounts.google.com/o/oauth2/v2/auth',
       clientId: this.clientId,
       redirectUri: this.redirectUri || window.location.origin,
       responseType: 'token id_token',
       scope: this.scope,
+      state,
       extraParams: {
-        nonce: Math.random().toString(36).substring(2, 15),
+        nonce: generateRandomState(),
       },
     });
 
     if (this.isPopup) {
       const popup = openOAuthPopup(authUrl, 'google_login');
+      if (!popup) {
+        window.location.href = authUrl;
+        return;
+      }
       try {
-        const callbackResult = await waitForOAuthPopupMessage(popup);
+        const callbackResult = await waitForOAuthPopupMessage(popup, { expectedState: state });
         if (callbackResult.access_token) {
           this.accessToken = callbackResult.access_token;
         }
@@ -191,9 +215,11 @@ export class GoogleAuthProvider implements AuthProvider {
   }
 
   signOut(): void {
+    const tokenToRevoke = this.accessToken;
     this.accessToken = null;
     this.idToken = null;
     this.userInfo = null;
+    this.pendingSignIn = null;
     if (typeof window !== 'undefined' && window.google?.accounts) {
       try {
         if (typeof window.google.accounts.id?.disableAutoSelect === 'function') {
@@ -203,8 +229,8 @@ export class GoogleAuthProvider implements AuthProvider {
         // ignore
       }
       try {
-        if (typeof window.google.accounts.oauth2?.revoke === 'function' && this.accessToken) {
-          window.google.accounts.oauth2.revoke(this.accessToken, () => {});
+        if (typeof window.google.accounts.oauth2?.revoke === 'function' && tokenToRevoke) {
+          window.google.accounts.oauth2.revoke(tokenToRevoke, () => {});
         }
       } catch (e) {
         // ignore

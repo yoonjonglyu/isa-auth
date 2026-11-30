@@ -169,6 +169,7 @@ export function applyAuthInterceptor(axiosInstance: any, options: AuthHttpOption
   // 1. Request Interceptor: Inject Token
   const reqInterceptorId = axiosInstance.interceptors.request.use(
     async (config: any) => {
+      config.headers = config.headers || {};
       const token = authClient.getAccessToken();
       if (token && !config.headers[headerName]) {
         config.headers[headerName] = `${tokenPrefix}${token}`;
@@ -219,6 +220,7 @@ export function applyAuthInterceptor(axiosInstance: any, options: AuthHttpOption
         return new Promise((resolve, reject) => {
           refreshQueue.push((token) => {
             if (token) {
+              originalRequest.headers = originalRequest.headers || {};
               originalRequest.headers[headerName] = `${tokenPrefix}${token}`;
               resolve(axiosInstance(originalRequest));
             } else {
@@ -236,6 +238,7 @@ export function applyAuthInterceptor(axiosInstance: any, options: AuthHttpOption
         processQueue(newToken);
 
         if (newToken) {
+          originalRequest.headers = originalRequest.headers || {};
           originalRequest.headers[headerName] = `${tokenPrefix}${newToken}`;
           return axiosInstance(originalRequest);
         } else {

@@ -1,7 +1,12 @@
 import { loadCDN } from 'isa-util';
 import type { AuthProvider } from '../authProvider';
 import { decodeToken } from '../../auths/jwt/jwtUtils';
-import { buildAuthorizeUrl, openOAuthPopup, waitForOAuthPopupMessage } from '../pkce';
+import {
+  buildAuthorizeUrl,
+  generateRandomState,
+  openOAuthPopup,
+  waitForOAuthPopupMessage,
+} from '../pkce';
 
 declare global {
   interface Window {
@@ -16,6 +21,7 @@ export interface AppleAuthOptions {
   state?: string;
   nonce?: string;
   usePopup?: boolean;
+  responseMode?: 'form_post' | 'fragment' | 'query';
   onSuccess?: (response: any) => void;
   onFail?: (error: any) => void;
 }
@@ -25,8 +31,10 @@ export class AppleAuthProvider implements AuthProvider {
   private redirectURI: string;
   private scope: string;
   private state?: string;
+  private lastState?: string;
   private nonce?: string;
   private usePopup: boolean;
+  private responseMode?: 'form_post' | 'fragment' | 'query';
   private onSuccess?: (response: any) => void;
   private onFail?: (error: any) => void;
   private idToken: string | null = null;
@@ -37,10 +45,11 @@ export class AppleAuthProvider implements AuthProvider {
     this.redirectURI =
       options.redirectURI ||
       (typeof window !== 'undefined' ? window.location.origin : '');
-    this.scope = options.scope || 'name email';
+    this.scope = options.scope !== undefined ? options.scope : 'name email';
     this.state = options.state;
     this.nonce = options.nonce;
     this.usePopup = options.usePopup ?? true;
+    this.responseMode = options.responseMode;
     this.onSuccess = options.onSuccess;
     this.onFail = options.onFail;
   }
@@ -77,7 +86,12 @@ export class AppleAuthProvider implements AuthProvider {
   }
 
   buildAuthUrl(): string {
-    const state = this.state || Math.random().toString(36).substring(2, 15);
+    const state = this.state || generateRandomState();
+    this.lastState = state;
+    const requestsUserFields = /\b(name|email)\b/.test(this.scope);
+    const responseMode =
+      this.responseMode || (requestsUserFields ? 'form_post' : 'fragment');
+
     return buildAuthorizeUrl({
       authorizeUrl: 'https://appleid.apple.com/auth/authorize',
       clientId: this.clientId,
@@ -86,7 +100,7 @@ export class AppleAuthProvider implements AuthProvider {
       scope: this.scope,
       state,
       extraParams: {
-        response_mode: 'fragment',
+        response_mode: responseMode,
         ...(this.nonce ? { nonce: this.nonce } : {}),
       },
     });
@@ -128,8 +142,12 @@ export class AppleAuthProvider implements AuthProvider {
     const authUrl = this.buildAuthUrl();
     if (this.usePopup) {
       const popup = openOAuthPopup(authUrl, 'apple_login', 500, 650);
+      if (!popup) {
+        window.location.href = authUrl;
+        return;
+      }
       try {
-        const result = await waitForOAuthPopupMessage(popup);
+        const result = await waitForOAuthPopupMessage(popup, { expectedState: this.lastState });
         if (result.id_token) {
           this.idToken = result.id_token;
           const decoded = decodeToken(result.id_token);

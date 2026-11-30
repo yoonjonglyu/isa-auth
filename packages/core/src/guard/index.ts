@@ -148,9 +148,12 @@ export function matchPermissionRule(pattern: string, userPerm: string): boolean 
     return true;
   }
 
+  const escapeRegexExceptWildcard = (str: string) =>
+    str.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*');
+
   // Convert pattern to regex
-  // E.g. "users:*" -> /^users:[^:]+$/ or /^users:.*$/
-  const regexStr = '^' + pattern.replace(/\./g, '\\.').replace(/\*/g, '.*') + '$';
+  // E.g. "users:*" -> /^users:.*$/
+  const regexStr = '^' + escapeRegexExceptWildcard(pattern) + '$';
   try {
     const regex = new RegExp(regexStr);
     if (regex.test(userPerm)) return true;
@@ -160,7 +163,7 @@ export function matchPermissionRule(pattern: string, userPerm: string): boolean 
 
   // Also check if user holds a wildcard grant that covers the requested pattern
   // E.g. User has "users:*", pattern is "users:create"
-  const userRegexStr = '^' + userPerm.replace(/\./g, '\\.').replace(/\*/g, '.*') + '$';
+  const userRegexStr = '^' + escapeRegexExceptWildcard(userPerm) + '$';
   try {
     const userRegex = new RegExp(userRegexStr);
     if (userRegex.test(pattern)) return true;

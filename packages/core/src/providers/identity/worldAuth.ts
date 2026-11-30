@@ -153,21 +153,13 @@ export class WorldAuthProvider implements AuthProvider {
   }
 
   private async promptWorldAppModal(): Promise<WorldIDProofResult> {
-    // If running in browser without IDKit bundle, create a lightweight modal or deep link
     if (typeof window === 'undefined') {
       throw new Error('World ID authentication requires a browser environment.');
     }
 
-    // Default mock-safe fallback if not in production World App context
-    return {
-      merkle_root: '0x1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef',
-      nullifier_hash: '0xworld_orb_' + Math.random().toString(36).substring(2, 10),
-      proof: '0xzkproof_orb_verified_signature',
-      verification_level: this.verificationLevel,
-      credential_type: this.verificationLevel,
-      action: this.action,
-      signal: this.signal,
-    };
+    throw new Error(
+      '[ISA-AUTH] World ID IDKit widget (window.IDKit) is not loaded. Load @worldcoin/idkit or enable mockProof: true for local testing.'
+    );
   }
 
   signOut(): void {

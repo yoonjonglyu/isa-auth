@@ -1,5 +1,11 @@
+import { loadCDN } from 'isa-util';
 import type { AuthProvider } from '../authProvider';
-import { buildAuthorizeUrl, openOAuthPopup, waitForOAuthPopupMessage } from '../pkce';
+import {
+  buildAuthorizeUrl,
+  generateRandomState,
+  openOAuthPopup,
+  waitForOAuthPopupMessage,
+} from '../pkce';
 
 declare global {
   interface Window {
@@ -26,6 +32,7 @@ export class NaverAuthProvider implements AuthProvider {
   private responseType: 'code' | 'token';
   private isPopup: boolean;
   private state?: string;
+  private lastState?: string;
   private useLegacySdk: boolean;
   private loginButtonId?: string;
   private callbackHandle?: (status: boolean) => void;
@@ -49,8 +56,8 @@ export class NaverAuthProvider implements AuthProvider {
   }
 
   buildAuthUrl(): string {
-    const state =
-      this.state || Math.random().toString(36).substring(2, 15);
+    const state = this.state || generateRandomState();
+    this.lastState = state;
 
     return buildAuthorizeUrl({
       authorizeUrl: 'https://nid.naver.com/oauth2.0/authorize',
@@ -63,7 +70,6 @@ export class NaverAuthProvider implements AuthProvider {
 
   async loadLegacySdk(): Promise<void> {
     if (typeof window === 'undefined' || window.naver?.LoginWithNaverId) return;
-    const { loadCDN } = await import('isa-util');
     await loadCDN(
       'naver-login-sdk',
       'https://static.nid.naver.com/js/naveridlogin_js_sdk_2.0.2.js',
@@ -121,8 +127,12 @@ export class NaverAuthProvider implements AuthProvider {
 
     if (this.isPopup) {
       const popup = openOAuthPopup(authUrl, 'naver_oauth_login', 500, 650);
+      if (!popup) {
+        window.location.href = authUrl;
+        return;
+      }
       try {
-        const result = await waitForOAuthPopupMessage(popup);
+        const result = await waitForOAuthPopupMessage(popup, { expectedState: this.lastState });
         if (result.access_token || result.token) {
           this.accessToken = result.access_token || result.token || null;
         } else if (result.code) {

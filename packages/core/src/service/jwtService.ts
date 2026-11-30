@@ -92,7 +92,10 @@ class JwtService extends AuthBaseService {
     setAccessToken(value);
     if (value) {
       const payload = this.getAccessTokenPayload();
-      this.setAuthInfo(payload);
+      if (payload) {
+        const currentInfo = this.getAuthInfo() || {};
+        this.setAuthInfo({ ...currentInfo, ...payload });
+      }
       this.setAuthState(true);
       // Reschedule auto refresh if timer was active
       if (this.autoRefreshFn) {

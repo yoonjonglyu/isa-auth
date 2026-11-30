@@ -796,6 +796,155 @@ async function asyncTest(name, fn) {
     assert.strictEqual(typeof useIsaAuth, 'function');
   });
 
+  // Test Group 17: Security & Edge-Case Regression Suite
+  test('OAuth Callback & State - bare URL returns {} and generateRandomState works', () => {
+    const { parseOAuthCallback, generateRandomState } = isaAuthPkg;
+    assert.deepStrictEqual(parseOAuthCallback('https://app.com/callback'), {});
+    const state1 = generateRandomState(32);
+    const state2 = generateRandomState(32);
+    assert.strictEqual(state1.length, 32);
+    assert.strictEqual(state2.length, 32);
+    assert.notStrictEqual(state1, state2);
+  });
+
+  await asyncTest('Provider - GoogleAuthProvider.signOut revokes token before clearing', async () => {
+    const { GoogleAuthProvider } = isaAuthPkg;
+    let revokedToken = null;
+    const prevWindow = global.window;
+    global.window = {
+      google: {
+        accounts: {
+          id: { disableAutoSelect: () => {} },
+          oauth2: {
+            revoke: (tok, cb) => {
+              revokedToken = tok;
+              if (cb) cb();
+            },
+          },
+        },
+      },
+    };
+    try {
+      const google = new GoogleAuthProvider({ clientId: 'g-cid' });
+      google['accessToken'] = 'google-oauth-secret-token';
+      google.signOut();
+      assert.strictEqual(revokedToken, 'google-oauth-secret-token');
+      assert.strictEqual(await google.getAccessToken(), null);
+    } finally {
+      global.window = prevWindow;
+    }
+  });
+
+  await asyncTest('Provider - KakaoAuthProvider.fetchUserInfo supports SDK v2 Promises', async () => {
+    const { KakaoAuthProvider } = isaAuthPkg;
+    const prevWindow = global.window;
+    global.window = {
+      Kakao: {
+        Auth: { getAccessToken: () => 'kakao-tok' },
+        API: {
+          request: ({ url }) =>
+            Promise.resolve({ id: 999, kakao_account: { email: 'v2@kakao.com' }, url }),
+        },
+      },
+    };
+    try {
+      const kakao = new KakaoAuthProvider({ javascriptKey: 'k-js-key' });
+      const profile = await kakao.fetchUserInfo();
+      assert.strictEqual(profile.id, 999);
+      assert.strictEqual(profile.kakao_account.email, 'v2@kakao.com');
+    } finally {
+      global.window = prevWindow;
+    }
+  });
+
+  test('Provider - AppleAuthProvider response_mode matches scope rules', () => {
+    const { AppleAuthProvider } = isaAuthPkg;
+    const appleWithEmail = new AppleAuthProvider({
+      clientId: 'com.app.service',
+      redirectURI: 'https://app.com/cb',
+      scope: 'name email',
+    });
+    assert.strictEqual(appleWithEmail.buildAuthUrl().includes('response_mode=form_post'), true);
+
+    const appleNoFields = new AppleAuthProvider({
+      clientId: 'com.app.service',
+      redirectURI: 'https://app.com/cb',
+      scope: '',
+    });
+    assert.strictEqual(appleNoFields.buildAuthUrl().includes('response_mode=fragment'), true);
+  });
+
+  await asyncTest('Provider - Web3AuthProvider returns null userInfo when disconnected', async () => {
+    const { Web3AuthProvider } = isaAuthPkg;
+    const web3 = new Web3AuthProvider();
+    assert.strictEqual(await web3.getUserInfo(), null);
+  });
+
+  await asyncTest('Provider - WorldAuthProvider fails closed without IDKit when mockProof is false', async () => {
+    const { WorldAuthProvider } = isaAuthPkg;
+    const prevWindow = global.window;
+    global.window = {};
+    let threw = false;
+    try {
+      const world = new WorldAuthProvider({
+        appId: 'app_real',
+        action: 'login',
+        mockProof: false,
+      });
+      await world.signIn();
+    } catch (err) {
+      threw = true;
+      assert.strictEqual(err.message.includes('IDKit'), true);
+    } finally {
+      global.window = prevWindow;
+    }
+    assert.strictEqual(threw, true);
+  });
+
+  test('Service - JwtService preserves authInfo on opaque token and merges JWT claims', () => {
+    const { JwtService, configureStorage } = isaAuthPkg;
+    const service = new JwtService('test-secret');
+    service.setAuthInfo({ id: 'u-1', name: 'Opaque User' });
+    service.setAccessToken('opaque-oauth-token');
+    assert.deepStrictEqual(service.getAuthInfo(), { id: 'u-1', name: 'Opaque User' });
+
+    const b64Payload = Buffer.from(
+      JSON.stringify({ sub: 'u-1', role: 'ADMIN', exp: Math.floor(Date.now() / 1000) + 3600 })
+    ).toString('base64url');
+    service.setAccessToken(`eyJhbGciOiJIUzI1NiJ9.${b64Payload}.sig`);
+    assert.strictEqual(service.getAuthInfo().name, 'Opaque User');
+    assert.strictEqual(service.getAuthInfo().role, 'ADMIN');
+    service.clearAuthState();
+  });
+
+  test('MultiProvider - IsaAuth passes Google options and propagates signOut to all providers', () => {
+    let customSignOutCount = 0;
+    const auth = new IsaAuth({
+      providers: {
+        google: { clientId: 'g-id', callbackUrl: 'https://app.com/g-cb', scope: 'openid email' },
+        github: { clientId: 'gh-id', callbackUrl: 'https://app.com/gh-cb' },
+      },
+    });
+    const googleInst = auth.getProviderInstance('google');
+    const githubInst = auth.getProviderInstance('github');
+    assert.strictEqual(googleInst['redirectUri'], 'https://app.com/g-cb');
+    assert.strictEqual(googleInst['scope'], 'openid email');
+
+    const origGoogleSignOut = googleInst.signOut.bind(googleInst);
+    const origGithubSignOut = githubInst.signOut.bind(githubInst);
+    googleInst.signOut = () => {
+      customSignOutCount++;
+      origGoogleSignOut();
+    };
+    githubInst.signOut = () => {
+      customSignOutCount++;
+      origGithubSignOut();
+    };
+
+    auth.signOut();
+    assert.strictEqual(customSignOutCount, 2);
+  });
+
   console.log(`\nAll ${passedTests} tests passed successfully!`);
 })();
 

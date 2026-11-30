@@ -1,4 +1,4 @@
-import { getAuthService, AutoRefreshOptions } from './service';
+import { getAuthService, AuthServiceType, AutoRefreshOptions } from './service';
 import { getProvider } from './providers';
 import { getButton } from './components';
 import {
@@ -41,6 +41,7 @@ export type CoreProvicerType = CoreProviderType; // Backwards compatibility alia
 
 export interface AuthCoreProps {
   providerType?: CoreProviderType;
+  serviceType?: AuthServiceType;
   secret?: string;
   storage?: StorageType;
   storagePrefix?: string;
@@ -54,6 +55,7 @@ class AuthCore {
 
   constructor({
     providerType = 'base',
+    serviceType: explicitServiceType,
     secret = 'isa-auth-secret',
     storage = 'memory',
     storagePrefix = '',
@@ -63,7 +65,7 @@ class AuthCore {
       prefix: storagePrefix,
     });
 
-    const serviceType = providerToServiceMap[providerType] ?? 'base';
+    const serviceType = explicitServiceType ?? providerToServiceMap[providerType] ?? 'base';
     const buttonType = providerToButtonMap[providerType] ?? 'none';
     const isProviderRequired =
       providerType !== 'base' && providerType !== 'jwt';

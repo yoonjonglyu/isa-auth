@@ -190,6 +190,7 @@ export function registerWebComponent() {
           this.dispatchEvent(new CustomEvent('isa-auth-click', { bubbles: true }));
         },
       });
+      this.innerHTML = '';
       this.appendChild(button);
     }
   }

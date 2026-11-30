@@ -6,6 +6,27 @@
 import { base64UrlEncode } from '../auths/jwt/jwtUtils';
 
 /**
+ * Generates a cryptographically random state/nonce string.
+ */
+export function generateRandomState(length = 32): string {
+  const charset = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~';
+  const array = new Uint8Array(length);
+  if (typeof globalThis !== 'undefined' && globalThis.crypto && typeof globalThis.crypto.getRandomValues === 'function') {
+    globalThis.crypto.getRandomValues(array);
+  } else {
+    for (let i = 0; i < length; i++) {
+      array[i] = Math.floor(Math.random() * 256);
+    }
+  }
+
+  let result = '';
+  for (let i = 0; i < length; i++) {
+    result += charset[array[i] % charset.length];
+  }
+  return result;
+}
+
+/**
  * Generates a cryptographically random code verifier string (43~128 chars).
  */
 export function generateCodeVerifier(length = 64): string {
@@ -117,6 +138,7 @@ export function parseOAuthCallback(urlOrSearch?: string): OAuthCallbackResult {
   const parseString = (str: string) => {
     if (!str) return;
     const cleaned = str.replace(/^[?#&]+/, '');
+    if (!cleaned) return;
     const params = new URLSearchParams(cleaned);
     params.forEach((val, key) => {
       result[key] = val;
@@ -124,7 +146,19 @@ export function parseOAuthCallback(urlOrSearch?: string): OAuthCallbackResult {
   };
 
   if (urlOrSearch) {
-    if (urlOrSearch.includes('?')) {
+    if (/^https?:\/\//i.test(urlOrSearch)) {
+      try {
+        const parsedUrl = new URL(urlOrSearch);
+        if (parsedUrl.search) {
+          parseString(parsedUrl.search);
+        }
+        if (parsedUrl.hash) {
+          parseString(parsedUrl.hash);
+        }
+      } catch {
+        // Fallback if malformed URL
+      }
+    } else if (urlOrSearch.includes('?')) {
       const parts = urlOrSearch.split('?');
       const queryAndHash = parts[1] || '';
       if (queryAndHash.includes('#')) {
@@ -180,7 +214,7 @@ export function handleOAuthCallback(options?: HandleOAuthCallbackOptions): OAuth
     }
 
     if (window.opener && typeof window.opener.postMessage === 'function') {
-      const targetOrigin = options?.targetOrigin || '*';
+      const targetOrigin = options?.targetOrigin || window.location.origin;
       window.opener.postMessage(
         {
           type: 'ISA_AUTH_OAUTH_CALLBACK',
@@ -221,13 +255,30 @@ export function openOAuthPopup(
   return popup;
 }
 
+export interface WaitForPopupOptions {
+  timeoutMs?: number;
+  expectedOrigin?: string;
+  expectedState?: string;
+}
+
 /**
  * Waits for a message from an OAuth popup window or detects if it was closed.
  */
 export function waitForOAuthPopupMessage(
   popup: Window | null,
-  timeoutMs = 120000
+  timeoutMsOrOptions: number | WaitForPopupOptions = 120000
 ): Promise<OAuthCallbackResult> {
+  const opts: WaitForPopupOptions =
+    typeof timeoutMsOrOptions === 'number'
+      ? { timeoutMs: timeoutMsOrOptions }
+      : timeoutMsOrOptions || {};
+
+  const timeoutMs = opts.timeoutMs ?? 120000;
+  const expectedOrigin =
+    opts.expectedOrigin ??
+    (typeof window !== 'undefined' && window.location ? window.location.origin : '*');
+  const expectedState = opts.expectedState;
+
   return new Promise((resolve, reject) => {
     if (typeof window === 'undefined') {
       return reject(new Error('Window is undefined'));
@@ -247,10 +298,18 @@ export function waitForOAuthPopupMessage(
     };
 
     const handleMessage = (event: MessageEvent) => {
+      if (expectedOrigin !== '*' && event.origin !== expectedOrigin) {
+        return;
+      }
+      if (event.source && event.source !== popup) {
+        return;
+      }
       if (event.data && event.data.type === 'ISA_AUTH_OAUTH_CALLBACK') {
         cleanup();
         const payload: OAuthCallbackResult = event.data.payload || {};
-        if (payload.error) {
+        if (expectedState && payload.state !== expectedState) {
+          reject(new Error('OAuth state mismatch (possible CSRF attack)'));
+        } else if (payload.error) {
           reject(new Error(payload.error_description || payload.error));
         } else {
           resolve(payload);

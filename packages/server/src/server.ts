@@ -32,6 +32,7 @@ export class IsaAuthServer {
         const exchangeResult = await this.oauthExchanger.exchangeCode(payload.provider, payload.code, {
           redirectUri: payload.redirectUri,
           codeVerifier: payload.codeVerifier,
+          state: payload.state,
         });
         user = exchangeResult.profile;
         rawResult = exchangeResult.rawToken;

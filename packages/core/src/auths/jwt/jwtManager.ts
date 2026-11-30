@@ -45,14 +45,18 @@ export class JwtManager {
     const parts = token.trim().split('.');
     if (parts.length !== 3) return false;
 
-    if (typeof window === 'undefined' || !window.crypto || !window.crypto.subtle) {
-      // In non-browser or non-crypto environment, verify structure & expiration
-      return !this.isExpired(token);
+    const decoded = decodeToken(token);
+    if (!decoded || decoded.header?.alg !== 'HS256') return false;
+    if (this.isExpired(token)) return false;
+
+    const subtle = typeof globalThis !== 'undefined' ? globalThis.crypto?.subtle : undefined;
+    if (!subtle) {
+      return false;
     }
 
     try {
       const enc = new TextEncoder();
-      const key = await window.crypto.subtle.importKey(
+      const key = await subtle.importKey(
         'raw',
         enc.encode(this.secret),
         { name: 'HMAC', hash: 'SHA-256' },
@@ -63,11 +67,19 @@ export class JwtManager {
       // Signature base64url decode
       let sigBase64 = parts[2].replace(/-/g, '+').replace(/_/g, '/');
       while (sigBase64.length % 4 !== 0) sigBase64 += '=';
-      const sigBytes = Uint8Array.from(atob(sigBase64), (c) => c.charCodeAt(0));
+
+      let sigBytes: Uint8Array;
+      if (typeof atob === 'function') {
+        sigBytes = Uint8Array.from(atob(sigBase64), (c) => c.charCodeAt(0));
+      } else if (typeof (globalThis as any).Buffer !== 'undefined') {
+        sigBytes = new Uint8Array((globalThis as any).Buffer.from(sigBase64, 'base64'));
+      } else {
+        return false;
+      }
 
       const dataBytes = enc.encode(`${parts[0]}.${parts[1]}`);
 
-      return await window.crypto.subtle.verify(
+      return await subtle.verify(
         'HMAC',
         key,
         sigBytes,

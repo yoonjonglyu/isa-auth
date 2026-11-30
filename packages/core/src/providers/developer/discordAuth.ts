@@ -3,6 +3,7 @@ import {
   buildAuthorizeUrl,
   generateCodeVerifier,
   generateCodeChallenge,
+  generateRandomState,
   openOAuthPopup,
   waitForOAuthPopupMessage,
 } from '../pkce';
@@ -25,6 +26,7 @@ export class DiscordAuthProvider implements AuthProvider {
   private scope: string;
   private isPopup: boolean;
   private state?: string;
+  private lastState?: string;
   private usePkce: boolean;
   private prompt?: string;
   private onSuccess?: (response: any) => void;
@@ -57,8 +59,8 @@ export class DiscordAuthProvider implements AuthProvider {
   }
 
   async buildLoginUrl(): Promise<string> {
-    const state =
-      this.state || Math.random().toString(36).substring(2, 15);
+    const state = this.state || generateRandomState();
+    this.lastState = state;
 
     let codeChallenge: string | undefined;
     if (this.usePkce && this.codeVerifier) {
@@ -94,7 +96,7 @@ export class DiscordAuthProvider implements AuthProvider {
         }
 
         try {
-          const result = await waitForOAuthPopupMessage(popup);
+          const result = await waitForOAuthPopupMessage(popup, { expectedState: this.lastState });
           if (result.access_token || result.token) {
             this.accessToken = result.access_token || result.token || null;
           } else if (result.code) {

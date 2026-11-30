@@ -445,7 +445,7 @@ Run the local playground or execute the complete test framework:
 # 1. Build entire monorepo
 yarn build
 
-# 2. Run test framework (39 unit & integration tests)
+# 2. Run test framework (50 unit & integration tests)
 yarn test
 
 # 3. Launch interactive playground

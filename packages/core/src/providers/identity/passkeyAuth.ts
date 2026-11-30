@@ -4,6 +4,7 @@
  */
 
 import type { AuthProvider } from '../authProvider';
+import { generateRandomState } from '../pkce';
 
 export interface PasskeyAuthOptions {
   rpName?: string;
@@ -89,14 +90,29 @@ export class PasskeyAuthProvider implements AuthProvider {
   /**
    * Helper to register a new Passkey credential
    */
-  async registerCredential(options: { challenge?: Uint8Array; userName?: string; userId?: string } = {}): Promise<any> {
+  async registerCredential(
+    options: {
+      challenge?: Uint8Array;
+      userName?: string;
+      userId?: string;
+      authenticatorAttachment?: 'platform' | 'cross-platform';
+    } = {}
+  ): Promise<any> {
     if (typeof window === 'undefined' || !navigator.credentials) {
       throw new Error('WebAuthn is not supported in this environment.');
     }
 
     const challenge = options.challenge || crypto.getRandomValues(new Uint8Array(32));
     const userName = options.userName || this.userName || 'user@example.com';
-    const userId = options.userId || this.userId || 'user_' + Math.random().toString(36).substring(2, 9);
+    const userId = options.userId || this.userId || 'user_' + generateRandomState(12);
+
+    const authenticatorSelection: AuthenticatorSelectionCriteria = {
+      userVerification: 'preferred',
+      residentKey: 'preferred',
+    };
+    if (options.authenticatorAttachment) {
+      authenticatorSelection.authenticatorAttachment = options.authenticatorAttachment;
+    }
 
     const credential = (await navigator.credentials.create({
       publicKey: {
@@ -114,11 +130,7 @@ export class PasskeyAuthProvider implements AuthProvider {
           { alg: -7, type: 'public-key' }, // ES256
           { alg: -257, type: 'public-key' }, // RS256
         ],
-        authenticatorSelection: {
-          authenticatorAttachment: 'platform', // Touch ID / Face ID / Windows Hello
-          userVerification: 'preferred',
-          residentKey: 'preferred',
-        },
+        authenticatorSelection,
         timeout: 60000,
         attestation: 'none',
       },

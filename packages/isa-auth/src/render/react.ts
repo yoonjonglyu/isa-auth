@@ -113,20 +113,24 @@ export function useIsaAuth(auth: IsaAuth, reactInstance?: any) {
     );
   }
 
+  const service = auth.core.getService();
   const [isAuthenticated, setIsAuthenticated] = React.useState(auth.isAuthenticated());
-  const [user, setUser] = React.useState(auth.getUserInfo());
+  const [user, setUser] = React.useState(service.getAuthInfo());
   const [token, setToken] = React.useState(auth.getAccessToken());
 
   React.useEffect(() => {
-    const unsub = auth.subscribe((state: boolean) => {
-      setIsAuthenticated(state);
-      setUser(auth.getUserInfo());
+    const syncState = () => {
+      setIsAuthenticated(auth.isAuthenticated());
+      setUser(service.getAuthInfo());
       setToken(auth.getAccessToken());
-    });
-    return () => {
-      if (typeof unsub === 'function') unsub();
     };
-  }, [auth]);
+    const unsubState = auth.subscribe(syncState);
+    const unsubInfo = service.watchAuthInfo(syncState);
+    return () => {
+      if (typeof unsubState === 'function') unsubState();
+      if (typeof unsubInfo === 'function') unsubInfo();
+    };
+  }, [auth, service]);
 
   return {
     isAuthenticated,
@@ -136,7 +140,7 @@ export function useIsaAuth(auth: IsaAuth, reactInstance?: any) {
     signOut: () => auth.signOut(),
     getAccessToken: () => auth.getAccessToken(),
     getUserInfo: () => auth.getUserInfo(),
-    can: (action: string, context?: any) => auth.can(action, context),
-    is: (role: string) => auth.is(role),
+    can: (permission: string | string[], matchAll = true) => auth.can(permission, matchAll),
+    is: (role: string | string[], matchAll = false) => auth.is(role, matchAll),
   };
 }

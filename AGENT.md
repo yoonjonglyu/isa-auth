@@ -144,9 +144,9 @@ isa-auth/
 │       └── server.js              # 로컬 데모 서빙 서버 (포트 3000)
 │
 ├── tests/                         # 통합 테스트 스위트
-│   ├── integration.test.js        # Core & ISA-AUTH Integration (30개 테스트)
-│   ├── server.test.js             # BFF & Token Exchange (4개 테스트)
-│   └── mcp.test.js                # MCP Server (5개 테스트)
+│   ├── integration.test.js        # Core & ISA-AUTH Integration (38개 테스트)
+│   ├── server.test.js             # BFF & Token Exchange (6개 테스트)
+│   └── mcp.test.js                # MCP Server (6개 테스트)
 ├── scripts/
 │   └── run-tests.js               # 전체 테스트 러너
 ├── package.json                   # 루트 워크스페이스
@@ -160,9 +160,9 @@ isa-auth/
 
 ### 모노레포 내부 의존성 관리
 1. `packages/core`는 **`private: true`** 로 설정되어 npm에 독립 배포되지 않습니다.
-2. `packages/isa-auth`는 **`tsup` 번들러**를 사용하여 빌드 시 `isa-auth-core` 코드를 **`dist/index.js`(CJS) 및 `dist/index.mjs`(ESM), `dist/index.d.ts` 내부에 인라인 번들링(`noExternal: ['isa-auth-core']`)** 합니다.
+2. `packages/isa-auth`는 **`tsup` 번들러**를 사용하여 빌드 시 `isa-auth-core`와 `isa-util` 코드를 **`dist/index.js`(CJS) 및 `dist/index.mjs`(ESM), `dist/index.d.ts` 내부에 인라인 번들링(`noExternal: ['isa-auth-core', 'isa-util']`)** 합니다.
 3. 따라서 최종 사용자는 `npm install isa-auth` 하나만 설치하면 되며, npm에 없는 내부 코어 패키지를 찾는 문제가 원천 차단됩니다.
-4. `isa-util` 의존성은 **`"latest"`** 로 지정되어 있어 항상 최신 릴리즈 버전을 바라봅니다.
+4. `isa-util` 의존성은 **`^1.1.1`** 로 지정되어 `package.json` 및 `yarn.lock` 기준으로 안정 버전이 번들링됩니다.
 
 ---
 
@@ -175,7 +175,7 @@ yarn install
 # 2. 전체 빌드 (core 컴파일 -> isa-auth tsup 인라인 번들링 -> server -> mcp)
 yarn build (또는 Windows: yarn.cmd build)
 
-# 3. 전체 검증 테스트 스위트 실행 (총 39개 테스트 통과 확인)
+# 3. 전체 검증 테스트 스위트 실행 (총 50개 테스트 통과 확인)
 yarn test (또는 Windows: yarn.cmd test)
 
 # 4. 로컬 데모 플레이그라운드 실행 (http://localhost:3000)

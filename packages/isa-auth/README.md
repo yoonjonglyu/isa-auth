@@ -81,7 +81,7 @@ pnpm add isa-auth
 
 ## 🚀 Quick Start Recipes
 
-> 💡 **Developer Keys Setup**: Need help obtaining Client IDs, API Keys or configuring Redirect URIs? Check out our complete [Provider Environment Setup Guide](../../docs/ENV_SETUP.md).
+> 💡 **Developer Keys Setup**: Need help obtaining Client IDs, API Keys or configuring Redirect URIs? Check out our complete [Provider Environment Setup Guide](https://github.com/yoonjonglyu/isa-auth/blob/main/docs/ENV_SETUP.md).
 
 ### 1. Multi-Provider All-in-One Configuration (Recommended)
 
@@ -325,6 +325,57 @@ const devAuth = new IsaAuth({
   clientId: 'dev-client-id',
   storage: 'dev_insecure_localStorage', // Explicitly warns in console that this is NOT for production!
 });
+```
+
+---
+
+### 8. OAuth Callback & Popup Bridge (`IsaAuth.handleCallback`)
+
+Handle redirect and popup callbacks in your `/callback` route with a single line:
+
+```typescript
+import { IsaAuth } from 'isa-auth';
+
+// In your /callback page (e.g., /pages/callback.tsx or /app/callback/page.tsx)
+// Parses ?code=... or #access_token=..., notifies opener window via postMessage, and closes popup.
+const result = IsaAuth.handleCallback();
+console.log('Received auth callback:', result);
+```
+
+### 9. Modern React Hook: `useIsaAuth`
+
+```tsx
+import React from 'react';
+import { IsaAuth, useIsaAuth, createReactAuthButton } from 'isa-auth';
+
+const auth = new IsaAuth({
+  providers: {
+    google: { clientId: 'GOOGLE_CLIENT_ID' },
+    github: { clientId: 'GITHUB_CLIENT_ID' },
+  },
+});
+
+const IsaAuthButton = createReactAuthButton(auth, React);
+
+export function UserProfile() {
+  const { isAuthenticated, user, token, signIn, signOut } = useIsaAuth(auth, React);
+
+  if (!isAuthenticated) {
+    return (
+      <div>
+        <IsaAuthButton provider="google" />
+        <IsaAuthButton provider="github" />
+      </div>
+    );
+  }
+
+  return (
+    <div>
+      <h3>Welcome, {user?.name || user?.email}</h3>
+      <button onClick={() => signOut()}>Sign Out</button>
+    </div>
+  );
+}
 ```
 
 ---

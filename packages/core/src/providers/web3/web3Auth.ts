@@ -3,6 +3,7 @@
  */
 
 import type { AuthProvider } from '../authProvider';
+import { generateRandomState } from '../pkce';
 
 declare global {
   interface Window {
@@ -100,7 +101,7 @@ export class Web3AuthProvider implements AuthProvider {
       // 2. Fetch or generate nonce
       const nonce = this.nonceGenerator
         ? await this.nonceGenerator()
-        : Math.random().toString(36).substring(2, 12);
+        : generateRandomState(16);
 
       // 3. Format SIWE message
       const message = formatSiweMessage({
@@ -146,6 +147,7 @@ export class Web3AuthProvider implements AuthProvider {
   }
 
   async getUserInfo(): Promise<any> {
+    if (!this.connectedAddress) return null;
     return {
       address: this.connectedAddress,
       chainId: this.chainId,

@@ -1,6 +1,7 @@
 import type { AuthProvider } from '../authProvider';
 import {
   buildAuthorizeUrl,
+  generateRandomState,
   openOAuthPopup,
   waitForOAuthPopupMessage,
 } from '../pkce';
@@ -22,6 +23,7 @@ export class LineAuthProvider implements AuthProvider {
   private callbackUrl: string;
   private scope: string;
   private state?: string;
+  private lastState?: string;
   private nonce?: string;
   private isPopup: boolean;
   private botPrompt?: string;
@@ -47,10 +49,9 @@ export class LineAuthProvider implements AuthProvider {
   async init(): Promise<void> {}
 
   buildLoginUrl(): string {
-    const state =
-      this.state || Math.random().toString(36).substring(2, 15);
-    const nonce =
-      this.nonce || Math.random().toString(36).substring(2, 15);
+    const state = this.state || generateRandomState();
+    this.lastState = state;
+    const nonce = this.nonce || generateRandomState();
 
     const extraParams: Record<string, string> = { nonce };
     if (this.botPrompt) extraParams.bot_prompt = this.botPrompt;
@@ -80,7 +81,7 @@ export class LineAuthProvider implements AuthProvider {
         }
 
         try {
-          const result = await waitForOAuthPopupMessage(popup);
+          const result = await waitForOAuthPopupMessage(popup, { expectedState: this.lastState });
           if (result.access_token || result.token) {
             this.accessToken = result.access_token || result.token || null;
           } else if (result.code) {

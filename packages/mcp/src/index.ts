@@ -245,8 +245,8 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       }
 
       try {
-        const header = JSON.parse(Buffer.from(parts[0], 'base64').toString('utf8'));
-        const payload = JSON.parse(Buffer.from(parts[1], 'base64').toString('utf8'));
+        const header = JSON.parse(Buffer.from(parts[0], 'base64url').toString('utf8'));
+        const payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
         const now = Math.floor(Date.now() / 1000);
         const exp = payload.exp;
         const isExpired = exp ? exp < now : false;
@@ -262,7 +262,11 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
             .replace(/=/g, '')
             .replace(/\+/g, '-')
             .replace(/\//g, '_');
-          signatureValid = parts[2] === expectedSig;
+          const sigBuf = Buffer.from(parts[2]);
+          const expectedBuf = Buffer.from(expectedSig);
+          signatureValid =
+            sigBuf.length === expectedBuf.length &&
+            crypto.timingSafeEqual(sigBuf, expectedBuf);
         }
 
         return {

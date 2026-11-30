@@ -32,8 +32,15 @@ const PROVIDER_ENDPOINTS: Record<string, OAuthEndpoints> = {
     userUrl: 'https://api.line.me/v2/profile',
   },
   meta: {
-    tokenUrl: 'https://graph.facebook.com/v19.0/oauth/access_token',
+    tokenUrl: 'https://graph.facebook.com/v21.0/oauth/access_token',
     userUrl: 'https://graph.facebook.com/me?fields=id,name,email,picture',
+  },
+  facebook: {
+    tokenUrl: 'https://graph.facebook.com/v21.0/oauth/access_token',
+    userUrl: 'https://graph.facebook.com/me?fields=id,name,email,picture',
+  },
+  apple: {
+    tokenUrl: 'https://appleid.apple.com/auth/token',
   },
 };
 
@@ -47,7 +54,7 @@ export class OAuthExchanger {
   async exchangeCode(
     providerName: string,
     code: string,
-    options: { redirectUri?: string; codeVerifier?: string } = {}
+    options: { redirectUri?: string; codeVerifier?: string; state?: string } = {}
   ): Promise<{ rawToken: any; profile: any }> {
     const config = this.configs[providerName];
     if (!config) {
@@ -78,6 +85,10 @@ export class OAuthExchanger {
 
     if (options.codeVerifier) {
       bodyParams.code_verifier = options.codeVerifier;
+    }
+
+    if (options.state) {
+      bodyParams.state = options.state;
     }
 
     const tokenHeaders: Record<string, string> = {
@@ -176,6 +187,37 @@ export class OAuthExchanger {
           avatar: profile.pictureUrl,
           provider: 'line',
         };
+      case 'meta':
+      case 'facebook':
+        return {
+          id: profile.id,
+          name: profile.name,
+          email: profile.email,
+          avatar:
+            typeof profile.picture === 'string'
+              ? profile.picture
+              : profile.picture?.data?.url,
+          provider: provider,
+        };
+      case 'apple': {
+        let appleClaims: any = {};
+        if (tokenData.id_token && typeof tokenData.id_token === 'string') {
+          const parts = tokenData.id_token.split('.');
+          if (parts.length === 3) {
+            try {
+              appleClaims = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
+            } catch {
+              // ignore malformed id_token
+            }
+          }
+        }
+        return {
+          id: profile.sub || appleClaims.sub || 'unknown',
+          name: profile.name || appleClaims.name,
+          email: profile.email || appleClaims.email,
+          provider: 'apple',
+        };
+      }
       default:
         return {
           id: profile.id || profile.sub || 'unknown',

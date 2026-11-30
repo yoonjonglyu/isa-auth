@@ -2,6 +2,7 @@ import { loadCDN } from 'isa-util';
 import type { AuthProvider } from '../authProvider';
 import {
   buildAuthorizeUrl,
+  generateRandomState,
   openOAuthPopup,
   waitForOAuthPopupMessage,
 } from '../pkce';
@@ -15,7 +16,7 @@ declare global {
 
 export interface MetaAuthOptions {
   appId: string; // Meta / Facebook App ID
-  version?: string; // Graph API version (default: 'v19.0')
+  version?: string; // Graph API version (default: 'v21.0')
   redirectUri?: string;
   scope?: string; // default: 'public_profile,email'
   isPopup?: boolean;
@@ -29,6 +30,7 @@ export class MetaAuthProvider implements AuthProvider {
   private redirectUri?: string;
   private scope: string;
   private isPopup: boolean;
+  private lastState?: string;
   private onSuccess?: (response: any) => void;
   private onFail?: (error: any) => void;
   private accessToken: string | null = null;
@@ -36,7 +38,7 @@ export class MetaAuthProvider implements AuthProvider {
 
   constructor(options: MetaAuthOptions) {
     this.appId = options.appId;
-    this.version = options.version || 'v19.0';
+    this.version = options.version || 'v21.0';
     this.redirectUri = options.redirectUri;
     this.scope = options.scope || 'public_profile,email';
     this.isPopup = options.isPopup ?? true;
@@ -73,7 +75,8 @@ export class MetaAuthProvider implements AuthProvider {
   }
 
   buildAuthUrl(): string {
-    const state = Math.random().toString(36).substring(2, 15);
+    const state = generateRandomState();
+    this.lastState = state;
     return buildAuthorizeUrl({
       authorizeUrl: `https://www.facebook.com/${this.version}/dialog/oauth`,
       clientId: this.appId,
@@ -123,7 +126,7 @@ export class MetaAuthProvider implements AuthProvider {
       }
 
       try {
-        const result = await waitForOAuthPopupMessage(popup);
+        const result = await waitForOAuthPopupMessage(popup, { expectedState: this.lastState });
         if (result.access_token || result.token) {
           this.accessToken = result.access_token || result.token || null;
         } else if (result.code) {
@@ -153,7 +156,11 @@ export class MetaAuthProvider implements AuthProvider {
   async fetchUserInfo(): Promise<any> {
     if (typeof window === 'undefined') return null;
 
-    if (window.FB && typeof window.FB.api === 'function') {
+    if (
+      window.FB &&
+      typeof window.FB.api === 'function' &&
+      window.FB.getAccessToken?.()
+    ) {
       return new Promise((resolve, reject) => {
         window.FB.api(
           '/me',
@@ -172,7 +179,12 @@ export class MetaAuthProvider implements AuthProvider {
 
     if (this.accessToken) {
       const res = await fetch(
-        `https://graph.facebook.com/${this.version}/me?fields=id,name,email,picture&access_token=${this.accessToken}`
+        `https://graph.facebook.com/${this.version}/me?fields=id,name,email,picture`,
+        {
+          headers: {
+            Authorization: `Bearer ${this.accessToken}`,
+          },
+        }
       );
       if (res.ok) {
         this.userInfo = await res.json();

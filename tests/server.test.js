@@ -123,6 +123,56 @@ async function runTests() {
     console.log('[PASS] Server - Next.js API route handler adapter');
   }
 
+  // Test 4: Passkey base64url (- and _) decoding & JWT alg/nbf enforcement
+  {
+    const { verifyPasskeyAssertionFormat, JwtServerService } = require('../packages/server/dist/index.js');
+    // Construct challenge/userHandle whose UTF-8 base64url includes '-' or '_'
+    const specialChallenge = 'challenge?>?_test';
+    const clientDataB64Url = Buffer.from(
+      JSON.stringify({
+        type: 'webauthn.get',
+        challenge: specialChallenge,
+        origin: 'https://example.com',
+      })
+    ).toString('base64url');
+    const userHandleB64Url = Buffer.from('user?>?').toString('base64url');
+
+    const passkeyCheck = verifyPasskeyAssertionFormat(
+      {
+        id: 'cred-b64url',
+        response: {
+          clientDataJSON: clientDataB64Url,
+          authenticatorData: 'auth_data',
+          signature: 'sig_data',
+          userHandle: userHandleB64Url,
+        },
+      },
+      specialChallenge
+    );
+    assert.strictEqual(passkeyCheck.success, true);
+    assert.strictEqual(passkeyCheck.userHandle, 'user?>?');
+    console.log('[PASS] Server - Passkey base64url (- and _) assertion decoding');
+
+    const jwtSvc = new JwtServerService({ secret: 'server-secret-key' });
+    const crypto = require('crypto');
+    const fakeAlgNoneHeader = Buffer.from(JSON.stringify({ alg: 'none', typ: 'JWT' })).toString('base64url');
+    const payload = Buffer.from(
+      JSON.stringify({ sub: 'u1', exp: Math.floor(Date.now() / 1000) + 3600 })
+    ).toString('base64url');
+    const forgedSig = crypto
+      .createHmac('sha256', 'server-secret-key')
+      .update(`${fakeAlgNoneHeader}.${payload}`)
+      .digest('base64')
+      .replace(/=/g, '')
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_');
+    assert.strictEqual(jwtSvc.verify(`${fakeAlgNoneHeader}.${payload}.${forgedSig}`), null);
+
+    const futureNbfToken = jwtSvc.sign({ sub: 'u2', nbf: Math.floor(Date.now() / 1000) + 600 });
+    assert.strictEqual(jwtSvc.verify(futureNbfToken), null);
+    console.log('[PASS] Server - JWT verify rejects alg !== HS256 and future nbf');
+  }
+
   console.log('\nAll server tests passed successfully!');
 }
 

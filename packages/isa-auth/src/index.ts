@@ -39,6 +39,7 @@ import AuthCore, {
   getTokenTimeRemaining,
   generateCodeVerifier,
   generateCodeChallenge,
+  generateRandomState,
   buildAuthorizeUrl,
   parseOAuthCallback,
   handleOAuthCallback,
@@ -46,6 +47,7 @@ import AuthCore, {
   waitForOAuthPopupMessage,
   OAuthCallbackResult,
   HandleOAuthCallbackOptions,
+  WaitForPopupOptions,
   configureStorage,
   getStorageAdapter,
   getAuthState,
@@ -64,6 +66,7 @@ import AuthCore, {
   getProvider,
   getButton,
   providerToButtonMap,
+  providerToServiceMap,
   AuthGuardOptions,
   AuthContext,
   GuardResult,
@@ -143,8 +146,17 @@ export class IsaAuth {
     const primaryProvider: CoreProviderType = provider || firstMultiKey || 'base';
     this.providerType = primaryProvider;
 
+    const allConfiguredProviders = new Set<CoreProviderType>([
+      primaryProvider,
+      ...(multiProviders ? (Object.keys(multiProviders) as CoreProviderType[]) : []),
+    ]);
+    const hasJwtProvider = Array.from(allConfiguredProviders).some(
+      (p) => providerToServiceMap[p] === 'jwt'
+    );
+
     this.core = new AuthCore({
       providerType: primaryProvider,
+      serviceType: hasJwtProvider ? 'jwt' : undefined,
       secret,
       storage,
       storagePrefix,
@@ -201,6 +213,8 @@ export class IsaAuth {
     if (type === 'google') {
       return new ProviderClass({
         clientId,
+        redirectUri: callbackUrl,
+        scope,
         callback: (token: string) => {
           this.setAccessToken(token);
           return token;
@@ -351,6 +365,15 @@ export class IsaAuth {
 
   signOut() {
     this.stopAutoRefresh();
+    for (const instance of this.providerInstances.values()) {
+      if (instance && instance !== this.providerInstance && typeof instance.signOut === 'function') {
+        try {
+          instance.signOut();
+        } catch {
+          // ignore provider signOut failure
+        }
+      }
+    }
     this.authProvider.signOut();
   }
 
@@ -652,6 +675,7 @@ export {
   getTokenTimeRemaining,
   generateCodeVerifier,
   generateCodeChallenge,
+  generateRandomState,
   buildAuthorizeUrl,
   parseOAuthCallback,
   handleOAuthCallback,
@@ -683,6 +707,7 @@ export type { IsaAuthButtonAttributes } from './render';
 export type {
   OAuthCallbackResult,
   HandleOAuthCallbackOptions,
+  WaitForPopupOptions,
   ProviderCategory,
   AuthGuardOptions,
   AuthContext,

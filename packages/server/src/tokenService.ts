@@ -67,6 +67,11 @@ export class JwtServerService {
       if (parts.length !== 3) return null;
 
       const [encodedHeader, encodedPayload, signature] = parts;
+      const header = JSON.parse(base64UrlDecode(encodedHeader));
+      if (!header || header.alg !== 'HS256') {
+        return null;
+      }
+
       const dataToSign = `${encodedHeader}.${encodedPayload}`;
 
       const expectedSignature = crypto
@@ -86,6 +91,10 @@ export class JwtServerService {
 
       const payload = JSON.parse(base64UrlDecode(encodedPayload));
       const now = Math.floor(Date.now() / 1000);
+
+      if (typeof payload.nbf === 'number' && payload.nbf > now) {
+        return null; // Not yet valid
+      }
 
       if (payload.exp && payload.exp < now) {
         return null; // Expired

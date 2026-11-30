@@ -112,6 +112,32 @@ async function runMcpTests() {
   assert.strictEqual(siweData.parsed.domain, 'myapp.com');
   console.log('[PASS] MCP - isa_verify_siwe parsed domain, address and nonce');
 
+  // 6. Call Tool: isa_inspect_jwt with base64url payload & HMAC signature
+  const crypto = require('crypto');
+  const jwtHeader = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
+  const jwtPayload = Buffer.from(
+    JSON.stringify({ sub: 'user?>?_한글', exp: Math.floor(Date.now() / 1000) + 3600 })
+  ).toString('base64url');
+  const jwtSig = crypto
+    .createHmac('sha256', 'mcp-test-secret')
+    .update(`${jwtHeader}.${jwtPayload}`)
+    .digest('base64')
+    .replace(/=/g, '')
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_');
+  const jwtRes = await sendRequest('tools/call', {
+    name: 'isa_inspect_jwt',
+    arguments: {
+      token: `${jwtHeader}.${jwtPayload}.${jwtSig}`,
+      secret: 'mcp-test-secret',
+    },
+  });
+  const jwtData = JSON.parse(jwtRes.result.content[0].text);
+  assert.strictEqual(jwtData.payload.sub, 'user?>?_한글');
+  assert.strictEqual(jwtData.signatureValid, true);
+  assert.strictEqual(jwtData.isExpired, false);
+  console.log('[PASS] MCP - isa_inspect_jwt base64url decoding & timingSafeEqual verification');
+
   console.log('\nAll MCP tests passed successfully!');
   mcp.kill();
   process.exit(0);

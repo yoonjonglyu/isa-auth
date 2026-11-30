@@ -109,7 +109,7 @@ export function verifyPasskeyAssertionFormat(
     }
 
     // Verify clientDataJSON contains challenge and webauthn.get
-    const clientDataStr = Buffer.from(clientDataJSON, 'base64').toString('utf8');
+    const clientDataStr = Buffer.from(clientDataJSON, 'base64url').toString('utf8');
     const clientData = JSON.parse(clientDataStr);
 
     if (clientData.type !== 'webauthn.get') {
@@ -120,7 +120,7 @@ export function verifyPasskeyAssertionFormat(
       return { success: false, error: 'Challenge mismatch in Passkey assertion.' };
     }
 
-    const resolvedUserHandle = userHandle ? Buffer.from(userHandle, 'base64').toString('utf8') : assertion.id;
+    const resolvedUserHandle = userHandle ? Buffer.from(userHandle, 'base64url').toString('utf8') : assertion.id;
 
     return { success: true, userHandle: resolvedUserHandle };
   } catch (error: any) {
