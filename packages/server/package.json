@@ -10,7 +10,8 @@
   ],
   "scripts": {
     "build": "tsup",
-    "type": "tsc --noEmit"
+    "type": "tsc --noEmit",
+    "prepublishOnly": "npm run build"
   },
   "keywords": [
     "auth",

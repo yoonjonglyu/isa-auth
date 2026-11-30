@@ -1,6 +1,7 @@
 {
   "name": "isa-auth-demo",
   "version": "0.1.0",
+  "private": true,
   "description": "Interactive playground and demo for ISA-AUTH",
   "author": "Isa <yunjonglyu@gmail.com>",
   "license": "MIT",

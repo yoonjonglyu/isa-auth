@@ -181,7 +181,9 @@ yarn test (또는 Windows: yarn.cmd test)
 # 4. 로컬 데모 플레이그라운드 실행 (http://localhost:3000)
 yarn demo
 
-# 5. npm 배포 (packages/isa-auth 디렉터리에서 실행)
-cd packages/isa-auth
-npm publish --access public
+# 5. npm 배포 (루트에서 통합 배포 스크립트 사용 또는 개별 패키지 디렉터리 실행)
+yarn publish:dry         # 전체 빌드/테스트 + dry-run 사전 검증
+yarn publish:auth        # isa-auth 메인 패키지만 배포
+yarn publish:all         # isa-auth, isa-auth-server, isa-auth-mcp 전체 배포
+# (수동 개별 배포 시: cd packages/isa-auth && npm publish --access public)
 ```

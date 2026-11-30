@@ -59,7 +59,8 @@
   "scripts": {
     "build": "tsup",
     "dev": "tsup --watch",
-    "test": "node ../../tests/integration.test.js"
+    "test": "node ../../tests/integration.test.js",
+    "prepublishOnly": "npm run build"
   },
   "bugs": {
     "url": "https://github.com/yoonjonglyu/isa-auth/issues"

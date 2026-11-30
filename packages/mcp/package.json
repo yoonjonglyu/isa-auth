@@ -5,7 +5,7 @@
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "bin": {
-    "isa-auth-mcp": "./dist/index.js"
+    "isa-auth-mcp": "dist/index.js"
   },
   "files": [
     "dist"
@@ -13,7 +13,8 @@
   "scripts": {
     "build": "tsup",
     "start": "node ./dist/index.js",
-    "type": "tsc --noEmit"
+    "type": "tsc --noEmit",
+    "prepublishOnly": "npm run build"
   },
   "keywords": [
     "mcp",
